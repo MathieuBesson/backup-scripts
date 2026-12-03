@@ -1,6 +1,6 @@
 # Fonctionnement actuel (scripts bash)
 
-État du dépôt au 6 novembre 2026 (dernier changement de code : 31 août 2024). Ce document décrit **ce qui existe**, sans le juger ; les défauts sont listés dans [problemes-connus.md](problemes-connus.md).
+État du dépôt au 6 novembre 2026 (dernier changement de code : 31 août 2024). `ichigo`, cité dans les exemples, est le serveur de l'époque : il n'existe plus (le serveur actuel est `luffy`). Ce document décrit **ce qui existe**, sans le juger ; les défauts sont listés dans [problemes-connus.md](problemes-connus.md).
 
 ## En une phrase
 

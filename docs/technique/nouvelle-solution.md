@@ -6,10 +6,10 @@
 
 | Point | Réponse |
 |---|---|
-| Serveurs | **Un seul** : `ichigo` |
+| Serveurs | **Un seul aujourd'hui** : `luffy` (`ichigo` n'existe plus). Le dispositif doit fonctionner **pour plusieurs serveurs** : en ajouter un ne demande pas de code |
 | Budget | **Aucun** : pas de serveur de backup, pas d'abonnement de stockage |
 | Ce qui tourne | Docker ; PostgreSQL ; Apache (configuration) ; Bitwarden en Docker ; documentation MkDocs ; bientôt Templify |
-| Volume | ≈ 20 Go au total sur le serveur (à mesurer avec `scripts/inventory.sh`) |
+| Volume | ≈ 20 Go au total sur `luffy` (à mesurer avec `scripts/inventory.sh`) |
 | Restauration | **Automatique** : sur un serveur neuf, une commande remet les applications en marche, sans réinstaller les dépendances à la main. Donc on **garde** `.env`, `node_modules`, `vendor`, `.venv`… |
 
 ## Ce qu'on veut
@@ -84,35 +84,60 @@ Résultat : les ~250 lignes de bash actuelles sont remplacées par un profil d'u
 
 ### Règle 3-2-1 sans payer
 
-1. **Les données** sur `ichigo`.
-2. **Copie hors site, toujours à jour** : dépôt restic chiffré sur Cloudflare R2, alimenté chaque nuit par le serveur.
+1. **Les données** sur chaque serveur.
+2. **Copie hors site, toujours à jour** : un dépôt restic chiffré par serveur sur Cloudflare R2, alimenté chaque nuit par le serveur.
 3. **Copie locale, quand le PC est allumé** (optionnelle) : le PC récupère seulement les nouveaux morceaux depuis R2 (`rclone sync` ou `restic copy`), par un timer qui rattrape le retard au démarrage. Quelques Mo par jour, plus de dépendance : si le PC reste éteint une semaine, rien n'est perdu.
 
 ## Sécurité
 
 - **Mot de passe restic** : sans lui, les sauvegardes sont illisibles. Le garder **hors de Bitwarden aussi** (copie papier ou second gestionnaire), sinon il est perdu en même temps que le serveur qui héberge Bitwarden.
-- Clés R2 limitées au seul bucket de backup ; fichier de configuration et secrets en `chmod 600`, root seulement.
+- Une clé R2 par serveur, limitée à **son** bucket : un serveur compromis ne peut ni lire ni effacer les sauvegardes des autres ; fichier de configuration et secrets en `chmod 600`, root seulement.
 - Protection contre un serveur compromis qui effacerait ses sauvegardes : la copie sur le PC sert de copie hors ligne ; à étudier, les règles de verrouillage d'objets de R2.
 - Plus aucun accès SSH root depuis le PC ; le workflow de déploiement par `git pull` disparaît.
 
 ## Supervision
 
-- **Healthchecks.io** (gratuit jusqu'à 20 contrôles) : resticprofile signale début, succès ou échec. Si rien n'arrive dans le délai (serveur éteint, timer cassé…), Healthchecks alerte par e-mail ou Discord. Corrige le défaut B6 de l'existant.
-- **Discord** : le webhook actuel, appelé en cas d'échec (et éventuellement de succès).
+- **Healthchecks.io** (gratuit jusqu'à 20 contrôles, un par serveur) : resticprofile signale début, succès ou échec. Si rien n'arrive dans le délai (serveur éteint, timer cassé…), Healthchecks alerte par e-mail ou Discord. Corrige le défaut B6 de l'existant.
+- **Discord** : le webhook actuel, appelé en cas d'échec (et éventuellement de succès), chaque message préfixé par le nom du serveur.
 - `restic check` chaque semaine, `restic check --read-data-subset=10%` chaque mois (attention aux quotas de lecture si le volume grossit).
 - **Test de restauration** tous les trimestres : `restore.sh` complet dans une VM jetable (voir « Restauration automatique »).
+
+## Plusieurs serveurs
+
+Le dispositif est le même pour chaque serveur. **Seule la liste de ce qu'il faut sauvegarder change**, dans un petit fichier par serveur.
+
+| Élément | Commun à tous | Propre à chaque serveur |
+|---|---|---|
+| Configuration resticprofile | `common.yaml` : exclusions, rétention, planification, appels Healthchecks et Discord | `servers/<nom>.yaml` : dossiers à sauvegarder, hérite du commun |
+| Dumps de bases | `dump-databases.sh` détecte seul les conteneurs PostgreSQL et Bitwarden, comme `inventory.sh` | rien |
+| Stockage | même compte R2 | **un bucket** (`backup-<nom>`), **une clé** limitée à ce bucket, **un dépôt restic et son mot de passe** |
+| Supervision | même webhook Discord | un contrôle Healthchecks |
+| Secrets | même format | un fichier `/etc/backup/secrets.env` (root, `chmod 600`) sur chaque serveur, jamais dans git |
+
+Ajouter un serveur :
+1. `sudo ./scripts/inventory.sh` sur le serveur ;
+2. créer `resticprofile/servers/<nom>.yaml` à partir du rapport ;
+3. créer son bucket R2, sa clé et son contrôle Healthchecks ;
+4. `sudo ./scripts/install.sh <nom>` (demande les secrets, initialise le dépôt, active le timer) ;
+5. premier backup, puis test de restauration.
+
+Restaurer : `sudo ./scripts/restore.sh <nom>` sur une machine neuve, qui peut porter un autre nom que l'originale.
+
+Les 10 Go gratuits de R2 sont **partagés entre tous les serveurs** : l'inventaire de chacun dit s'il reste de la place.
 
 ## Ce que devient ce dépôt
 
 ```
 resticprofile/
-  profiles.yaml          # profil d'ichigo : sources, exclusions, rétention, hooks, planification (sans secret)
+  common.yaml            # commun à tous les serveurs : exclusions, rétention, hooks, planification, supervision
+  servers/
+    luffy.yaml           # propre à luffy : dossiers à sauvegarder, hérite de common.yaml (sans secret)
 scripts/
   dump-databases.sh      # dumps PostgreSQL (docker exec … pg_dumpall), Bitwarden, liste des paquets
-  install.sh             # installe restic/resticprofile, la config, le timer (idempotent)
-  restore.sh             # restauration automatique sur un serveur neuf, avec vérifications
+  install.sh <serveur>   # installe restic/resticprofile, la config du serveur, le timer (idempotent)
+  restore.sh <serveur>   # restauration automatique sur un serveur neuf, avec vérifications
   inventory.sh           # inventaire de ce qu'il faut sauvegarder (existe déjà)
-  pc-sync.sh             # optionnel : copie du dépôt R2 sur le PC
+  pc-sync.sh             # optionnel : copie des dépôts R2 de tous les serveurs sur le PC
 docs/
   exploitation.md        # installer, restaurer, changer de stockage, en cas de sinistre
 ```
@@ -122,8 +147,8 @@ CI légère : `shellcheck` sur les scripts. Les anciens scripts restent consulta
 ## Migration proposée
 
 1. **Mesurer** ce qui est vraiment à sauvegarder : `sudo ./scripts/inventory.sh` (voir ci-dessous).
-2. Créer le bucket R2 et une clé d'accès limitée à ce bucket ; créer le contrôle Healthchecks.
-3. Écrire `dump-databases.sh` et le profil resticprofile ; `restic init` ; noter le mot de passe hors du serveur.
+2. Créer le bucket R2 de `luffy` et une clé d'accès limitée à ce bucket ; créer son contrôle Healthchecks.
+3. Écrire `dump-databases.sh`, `common.yaml` et `servers/luffy.yaml` ; `restic init` ; noter le mot de passe hors du serveur.
 4. Premier backup à la main, puis activer le timer.
 5. Écrire `restore.sh` et le **tester dans une VM jetable** jusqu'à ce que tout reparte seul.
 6. Faire tourner l'ancien et le nouveau en parallèle deux semaines ; vérifier l'alerte en coupant volontairement un backup.
