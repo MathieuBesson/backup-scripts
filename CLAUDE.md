@@ -4,8 +4,8 @@ Sauvegarde des serveurs Linux personnels. Aujourd'hui un seul serveur, `luffy` (
 
 - **Aujourd'hui** : scripts bash lancés depuis le PC, qui tirent le disque des serveurs par `rsync` puis l'archivent en `.tar.gz` ([existant](docs/technique/existant.md)).
 - **Problème** : PC obligatoirement allumé, bande passante, pas de chiffrement ni de déduplication, succès annoncé même en cas d'échec ([problèmes connus](docs/technique/problemes-connus.md)).
-- **Cible proposée, pas encore validée** : restic + resticprofile sur le serveur, qui pousse chaque nuit les données utiles (dumps PostgreSQL, Vaultwarden, configs, volumes Docker) vers **Backblaze B2** (10 Go gratuits sans carte, un bucket et une clé par serveur), avec supervision Healthchecks et Discord ; le PC garde une 2ᵉ copie facultative ([nouvelle solution](docs/technique/nouvelle-solution.md)).
-- **Contraintes** : plusieurs serveurs possibles (un seul aujourd'hui), aucun budget, ≈ 20 Go sur `luffy`, **restauration automatique** sur un serveur neuf (on garde `.env`, `node_modules`, `vendor`…).
+- **Cible proposée, pas encore validée** : restic + resticprofile sur le serveur, qui pousse chaque nuit **tout `/` sauf une courte liste d'exclusions** (bases remplacées par des dumps, images Docker, caches) et une photo de l'état du serveur vers **Backblaze B2** (10 Go gratuits sans carte, un bucket et une clé par serveur), avec supervision Healthchecks et Discord ; le PC garde une 2ᵉ copie facultative ([nouvelle solution](docs/technique/nouvelle-solution.md)).
+- **Contraintes** : plusieurs serveurs possibles (un seul aujourd'hui), aucun budget, ≈ 20 Go sur `luffy`, **restauration automatique** sur un système neuf, vérifiée en comparant l'état restauré à la photo prise au backup.
 
 Ce fichier est le point d'entrée pour tout développement, humain ou IA.
 
@@ -23,7 +23,7 @@ Ce fichier est le point d'entrée pour tout développement, humain ou IA.
 ## Commandes
 
 ```bash
-sudo ./scripts/inventory.sh  # sur le serveur : inventaire en lecture seule de ce qu'il faut sauvegarder, et volume
+sudo ./scripts/inventory.sh  # sur le serveur, lecture seule : volume de la sauvegarde et points d'attention
 make install       # active les hooks git
 make lint          # shellcheck sur les scripts (l'existant échoue encore : voir problemes-connus.md)
 make claude-skills # resynchronise les skills tiers épinglés
