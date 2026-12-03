@@ -10,6 +10,7 @@
 | Budget | **Aucun** : pas de serveur de backup, pas d'abonnement de stockage |
 | Ce qui tourne | Docker ; PostgreSQL ; Apache (configuration) ; **Vaultwarden** en Docker (base SQLite) ; documentation MkDocs ; bientôt Templify |
 | Volume | ≈ 20 Go au total sur `luffy` (à mesurer avec `scripts/inventory.sh`) |
+| Stockage | **Backblaze B2**, offre gratuite de 10 Go sans carte bancaire (voir « Où stocker ») |
 | Restauration | **Automatique** : sur un serveur neuf, une commande remet les applications en marche, sans réinstaller les dépendances à la main. Donc on **garde** `.env`, `node_modules`, `vendor`, `.venv`… |
 
 ## Ce qu'on veut
@@ -43,7 +44,7 @@ Règle : **tout ce qu'il faut pour que les applications redémarrent telles quel
 - le système de base (`/usr`, `/boot`, `/var/lib/dpkg`…) : réinstallé à partir de la liste des paquets ;
 - caches d'outils (`.npm`, `__pycache__`, `.mypy_cache`, `.pytest_cache`), journaux, swap.
 
-Les dépendances (`node_modules`…) ne coûtent qu'une fois grâce à la déduplication : les nuits suivantes, seuls leurs changements partent. Le volume réel est donné par `scripts/inventory.sh`. Il devrait rester sous les 10 Go gratuits ; sinon, le dépassement coûte ≈ 0,015 $/Go/mois sur R2.
+Les dépendances (`node_modules`…) ne coûtent qu'une fois grâce à la déduplication : les nuits suivantes, seuls leurs changements partent. Le volume réel est donné par `scripts/inventory.sh`. Il devrait rester sous les 10 Go gratuits de B2 ; au-delà, B2 coûte ≈ 7 $/To/mois une fois un moyen de paiement ajouté.
 
 ## Restauration automatique
 
@@ -51,7 +52,7 @@ Pourquoi pas une image complète du disque (`/` entier) : elle impose un systèm
 
 `scripts/restore.sh`, lancé en root sur un serveur fraîchement installé (même distribution et même version que l'original) :
 
-1. installe restic et lit le dépôt (le mot de passe restic et la clé R2 sont saisis ou fournis dans un fichier) ;
+1. installe restic et lit le dépôt (le mot de passe restic et la clé B2 sont saisis ou fournis dans un fichier) ;
 2. restaure les sources apt et réinstalle **les mêmes paquets** (`dpkg --set-selections` puis `apt-get dselect-upgrade`), dont Docker et Apache ;
 3. restaure les fichiers, sans écraser ce qui est propre à la nouvelle machine : `/etc/fstab`, configuration réseau, identifiants matériels (liste explicite dans le script) ;
 4. démarre les conteneurs de bases seuls, réimporte les dumps PostgreSQL, remet la copie de la base Vaultwarden ;
@@ -75,10 +76,12 @@ Résultat : les ~250 lignes de bash actuelles sont remplacées par un profil d'u
 
 ## Où stocker gratuitement
 
+**Retenu : Backblaze B2.** 10 Go gratuits sans carte bancaire, un bucket et une clé par serveur sans limite de nombre (dans le total de 10 Go), clés aux droits précis. BorgBase est écarté à cause de sa limite de 2 dépôts gratuits, Cloudflare R2 parce qu'il exige un moyen de paiement.
+
 | Stockage | Gratuit | Remarque |
 |---|---|---|
-| **Cloudflare R2** (recommandé) | 10 Go/mois de stockage, sortie (téléchargement) gratuite, 1 M d'écritures et 10 M de lectures par mois ; offre permanente | Compatible S3, donc restic directement. **Carte bancaire ou PayPal obligatoire** pour activer R2, même pour rester dans le gratuit : la consommation n'est pas plafonnée, le dépassement est facturé (≈ 0,015 $/Go/mois au-delà de 10 Go) |
-| **Backblaze B2** | 10 premiers Go, **sans carte bancaire** (page d'inscription Backblaze) ; plusieurs buckets possibles dans ces 10 Go | Backend natif restic (guide officiel Backblaze). Clés limitables à **un bucket**, à un préfixe et à des droits précis (ex. sans `deleteFiles`) ; **Object Lock** (fichiers non effaçables pendant une durée choisie) contre un serveur piraté qui voudrait effacer ses sauvegardes ; téléchargements gratuits jusqu'à 3× le volume stocké ; au-delà des 10 Go, ≈ 7 $/To/mois |
+| Cloudflare R2 (écarté : carte obligatoire) | 10 Go/mois de stockage, sortie (téléchargement) gratuite, 1 M d'écritures et 10 M de lectures par mois ; offre permanente | Compatible S3, donc restic directement. **Carte bancaire ou PayPal obligatoire** pour activer R2, même pour rester dans le gratuit : la consommation n'est pas plafonnée, le dépassement est facturé (≈ 0,015 $/Go/mois au-delà de 10 Go) |
+| **Backblaze B2** (retenu) | 10 premiers Go, **sans carte bancaire** (page d'inscription Backblaze) ; plusieurs buckets possibles dans ces 10 Go | Backend natif restic (guide officiel Backblaze). Clés limitables à **un bucket**, à un préfixe et à des droits précis (ex. sans `deleteFiles`) ; **Object Lock** (fichiers non effaçables pendant une durée choisie) contre un serveur piraté qui voudrait effacer ses sauvegardes ; téléchargements gratuits jusqu'à 3× le volume stocké ; au-delà des 10 Go, ≈ 7 $/To/mois |
 | **BorgBase** (hébergeur dédié aux sauvegardes) | 10 Go et 2 dépôts, **sans carte bancaire** (doc officielle) | Héberge des dépôts **restic** et Borg ; mode « ajout seul » (un serveur piraté ne peut pas effacer l'historique) ; payant à partir d'environ 2,50 $/mois au-delà. Limite de 2 dépôts gratuits = 2 serveurs |
 | IDrive e2 | 10 Go (permanent ou essai : sources contradictoires) | Compatible S3 ; à vérifier avant de s'y fier |
 | Google Drive / OneDrive via rclone | 15 Go / 5 Go avec le compte perso | Fonctionne (`restic -r rclone:…`) mais plus lent et quotas d'API ; solution de secours |
@@ -89,14 +92,14 @@ Résultat : les ~250 lignes de bash actuelles sont remplacées par un profil d'u
 ### Règle 3-2-1 sans payer
 
 1. **Les données** sur chaque serveur.
-2. **Copie hors site, toujours à jour** : un dépôt restic chiffré par serveur sur Cloudflare R2, alimenté chaque nuit par le serveur.
-3. **Copie locale, quand le PC est allumé** (optionnelle) : le PC récupère seulement les nouveaux morceaux depuis R2 (`rclone sync` ou `restic copy`), par un timer qui rattrape le retard au démarrage. Quelques Mo par jour, plus de dépendance : si le PC reste éteint une semaine, rien n'est perdu.
+2. **Copie hors site, toujours à jour** : un dépôt restic chiffré par serveur sur Backblaze B2, alimenté chaque nuit par le serveur.
+3. **Copie locale, quand le PC est allumé** (optionnelle) : le PC récupère seulement les nouveaux morceaux depuis B2 (`rclone sync` ou `restic copy`), par un timer qui rattrape le retard au démarrage. Quelques Mo par jour, plus de dépendance : si le PC reste éteint une semaine, rien n'est perdu.
 
 ## Sécurité
 
 - **Mot de passe restic** : sans lui, les sauvegardes sont illisibles. Le garder **hors de Vaultwarden aussi** (copie papier ou second gestionnaire), sinon il est perdu en même temps que le serveur qui héberge Vaultwarden.
-- Une clé R2 par serveur, limitée à **son** bucket : un serveur compromis ne peut ni lire ni effacer les sauvegardes des autres ; fichier de configuration et secrets en `chmod 600`, root seulement.
-- Protection contre un serveur compromis qui effacerait ses sauvegardes : la copie sur le PC sert de copie hors ligne ; à étudier, les règles de verrouillage d'objets de R2.
+- Une clé B2 par serveur, limitée à **son** bucket : un serveur compromis ne peut ni lire ni effacer les sauvegardes des autres ; fichier de configuration et secrets en `chmod 600`, root seulement.
+- Protection contre un serveur compromis qui effacerait ses sauvegardes : voir « Configuration de B2 » (clé sans droit d'effacement définitif, fichiers effacés conservés 30 jours) ; la copie sur le PC sert en plus de copie hors ligne.
 - Plus aucun accès SSH root depuis le PC ; le workflow de déploiement par `git pull` disparaît.
 
 ## Supervision
@@ -114,20 +117,35 @@ Le dispositif est le même pour chaque serveur. **Seule la liste de ce qu'il fau
 |---|---|---|
 | Configuration resticprofile | `common.yaml` : exclusions, rétention, planification, appels Healthchecks et Discord | `servers/<nom>.yaml` : dossiers à sauvegarder, hérite du commun |
 | Dumps de bases | `dump-databases.sh` détecte seul les conteneurs PostgreSQL et Vaultwarden, comme `inventory.sh` | rien |
-| Stockage | même compte R2 | **un bucket** (`backup-<nom>`), **une clé** limitée à ce bucket, **un dépôt restic et son mot de passe** |
+| Stockage | même compte B2 | **un bucket** (`backup-<nom>`), **une clé** limitée à ce bucket, **un dépôt restic et son mot de passe** |
 | Supervision | même webhook Discord | un contrôle Healthchecks |
 | Secrets | même format | un fichier `/etc/backup/secrets.env` (root, `chmod 600`) sur chaque serveur, jamais dans git |
 
 Ajouter un serveur :
 1. `sudo ./scripts/inventory.sh` sur le serveur ;
 2. créer `resticprofile/servers/<nom>.yaml` à partir du rapport ;
-3. créer son bucket R2, sa clé et son contrôle Healthchecks ;
+3. créer son bucket B2, sa clé et son contrôle Healthchecks (voir « Configuration de B2 ») ;
 4. `sudo ./scripts/install.sh <nom>` (demande les secrets, initialise le dépôt, active le timer) ;
 5. premier backup, puis test de restauration.
 
 Restaurer : `sudo ./scripts/restore.sh <nom>` sur une machine neuve, qui peut porter un autre nom que l'originale.
 
-Les 10 Go gratuits de R2 sont **partagés entre tous les serveurs** : l'inventaire de chacun dit s'il reste de la place.
+Les 10 Go gratuits de B2 sont **partagés entre tous les serveurs** : l'inventaire de chacun dit s'il reste de la place.
+
+## Configuration de B2
+
+Pour chaque serveur (exemple `luffy`), à vérifier lors de la mise en place :
+
+| Réglage | Valeur | Pourquoi |
+|---|---|---|
+| Bucket | `backup-luffy` (nom unique chez Backblaze : ajouter un suffixe si pris), **privé** | Un bucket par serveur |
+| Chiffrement côté Backblaze | Activé (SSE-B2) | Couche en plus ; restic chiffre déjà tout avant l'envoi |
+| Accès restic | **API compatible S3** (`s3:https://s3.<région>.backblazeb2.com/backup-luffy`) | Recommandé par la doc restic plutôt que le backend B2 natif |
+| Clé d'application | Limitée au bucket `backup-luffy`, droits `listBuckets`, `listFiles`, `readFiles`, `writeFiles`, **sans `deleteFiles`** | Une suppression par le serveur ne fait que **masquer** le fichier, sans l'effacer définitivement |
+| Règle de cycle de vie | Fichiers masqués supprimés après **30 jours** (`daysFromHidingToDeleting: 30`) | Libère la place après un `prune`, tout en laissant 30 jours pour récupérer des sauvegardes effacées par un serveur piraté. Le défaut « garder seulement la dernière version » ne laisse qu'un jour |
+| Object Lock | Pas pour l'instant | La règle ci-dessus couvre le besoin plus simplement ; à reconsidérer après tests avec restic |
+
+Points à tester avant la mise en service : qu'un `restic prune` fonctionne avec une clé sans `deleteFiles`, et que l'espace des fichiers masqués compte bien dans les 10 Go pendant les 30 jours (rétention à ajuster si la place manque).
 
 ## Ce que devient ce dépôt
 
@@ -141,7 +159,7 @@ scripts/
   install.sh <serveur>   # installe restic/resticprofile, la config du serveur, le timer (idempotent)
   restore.sh <serveur>   # restauration automatique sur un serveur neuf, avec vérifications
   inventory.sh           # inventaire de ce qu'il faut sauvegarder (existe déjà)
-  pc-sync.sh             # optionnel : copie des dépôts R2 de tous les serveurs sur le PC
+  pc-sync.sh             # optionnel : copie des dépôts B2 de tous les serveurs sur le PC
 docs/
   exploitation.md        # installer, restaurer, changer de stockage, en cas de sinistre
 ```
@@ -151,7 +169,7 @@ CI légère : `shellcheck` sur les scripts. Les anciens scripts restent consulta
 ## Migration proposée
 
 1. **Mesurer** ce qui est vraiment à sauvegarder : `sudo ./scripts/inventory.sh` (voir ci-dessous).
-2. Créer le bucket R2 de `luffy` et une clé d'accès limitée à ce bucket ; créer son contrôle Healthchecks.
+2. Créer le compte B2, le bucket de `luffy` et une clé d'accès limitée à ce bucket ; créer son contrôle Healthchecks.
 3. Écrire `dump-databases.sh`, `common.yaml` et `servers/luffy.yaml` ; `restic init` ; noter le mot de passe hors du serveur.
 4. Premier backup à la main, puis activer le timer.
 5. Écrire `restore.sh` et le **tester dans une VM jetable** jusqu'à ce que tout reparte seul.
@@ -181,7 +199,6 @@ Le rapport ne contient aucun secret (pas de variables d'environnement, URL git m
 
 1. Où sont les données Docker : volumes nommés ou dossiers montés (et lesquels) ?
 2. Les sources MkDocs sont-elles toutes dans git ?
-3. Stockage : Cloudflare R2, Backblaze B2 ou BorgBase ? Même niveau de sécurité (chiffrement par restic avant l'envoi) ; B2 ajoute l'Object Lock et des clés aux droits plus fins, R2 des téléchargements illimités.
-4. Le PC garde-t-il une 2ᵉ copie (recommandé, gratuit) ?
+3. Le PC garde-t-il une 2ᵉ copie (recommandé, gratuit) ?
 
-Sources : [restic](https://restic.net/), [resticprofile](https://creativeprojects.github.io/resticprofile/), [tarifs Cloudflare R2](https://developers.cloudflare.com/r2/pricing/), [calculateur R2](https://r2-calculator.cloudflare.com/), [tarifs Backblaze B2 (oct. 2026)](https://upstash.com/blog/backblaze-b2-pricing-explained-2026.md), [restic + R2](https://rohitkumarankam.pages.dev/blog/r2-restic-backups), [clés B2](https://www.backblaze.com/docs/cloud-storage-application-keys), [droits des clés B2](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities), [restic + B2](https://backblaze.com/docs/cloud-storage-integrate-restic-with-backblaze-b2), [sauvegarde Vaultwarden](https://github.com/dani-garcia/vaultwarden/wiki/Backing-up-your-vault),  [BorgBase](https://www.borgbase.com/), [tarifs BorgBase](https://docs.borgbase.com/pricing), [stockage Scaleway](https://www.scaleway.com/en/docs/object-storage/faq/), [R2 et carte bancaire](https://community.cloudflare.com/t/why-using-r2-free-tier-involves-giving-card-info/945179), [inscription B2](https://www.backblaze.com/sign-up/cloud-storage-v2), [Healthchecks.io](https://healthchecks.io/), [borgmatic](https://torsion.org/borgmatic/).
+Sources : [restic](https://restic.net/), [resticprofile](https://creativeprojects.github.io/resticprofile/), [tarifs Cloudflare R2](https://developers.cloudflare.com/r2/pricing/), [calculateur R2](https://r2-calculator.cloudflare.com/), [tarifs Backblaze B2 (oct. 2026)](https://upstash.com/blog/backblaze-b2-pricing-explained-2026.md), [restic + R2](https://rohitkumarankam.pages.dev/blog/r2-restic-backups), [clés B2](https://www.backblaze.com/docs/cloud-storage-application-keys), [droits des clés B2](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities), [restic + B2](https://backblaze.com/docs/cloud-storage-integrate-restic-with-backblaze-b2), [sauvegarde Vaultwarden](https://github.com/dani-garcia/vaultwarden/wiki/Backing-up-your-vault),  [BorgBase](https://www.borgbase.com/), [tarifs BorgBase](https://docs.borgbase.com/pricing), [stockage Scaleway](https://www.scaleway.com/en/docs/object-storage/faq/), [R2 et carte bancaire](https://community.cloudflare.com/t/why-using-r2-free-tier-involves-giving-card-info/945179), [inscription B2](https://www.backblaze.com/sign-up/cloud-storage-v2), [cycle de vie B2](https://www.backblaze.com/blog/backblaze-b2-lifecycle-rules/), [restic et fichiers masqués B2](https://forum.restic.net/t/pruning-an-s3-b2-repo-does-not-delete-any-files/6213), [Healthchecks.io](https://healthchecks.io/), [borgmatic](https://torsion.org/borgmatic/).
