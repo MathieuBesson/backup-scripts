@@ -4,7 +4,7 @@ Sauvegarde des serveurs Linux personnels. Aujourd'hui un seul serveur, `luffy` (
 
 - **Aujourd'hui** : scripts bash lancés depuis le PC, qui tirent le disque des serveurs par `rsync` puis l'archivent en `.tar.gz` ([existant](docs/technique/existant.md)).
 - **Problème** : PC obligatoirement allumé, bande passante, pas de chiffrement ni de déduplication, succès annoncé même en cas d'échec ([problèmes connus](docs/technique/problemes-connus.md)).
-- **Cible proposée, pas encore validée** : restic + resticprofile sur le serveur, qui pousse chaque nuit les données utiles (dumps PostgreSQL, Bitwarden, configs, volumes Docker) vers un stockage objet gratuit (Cloudflare R2), avec supervision Healthchecks et Discord ; le PC garde une 2ᵉ copie facultative ([nouvelle solution](docs/technique/nouvelle-solution.md)).
+- **Cible proposée, pas encore validée** : restic + resticprofile sur le serveur, qui pousse chaque nuit les données utiles (dumps PostgreSQL, Vaultwarden, configs, volumes Docker) vers un stockage objet gratuit (Cloudflare R2 ou Backblaze B2, à choisir), avec supervision Healthchecks et Discord ; le PC garde une 2ᵉ copie facultative ([nouvelle solution](docs/technique/nouvelle-solution.md)).
 - **Contraintes** : plusieurs serveurs possibles (un seul aujourd'hui), aucun budget, ≈ 20 Go sur `luffy`, **restauration automatique** sur un serveur neuf (on garde `.env`, `node_modules`, `vendor`…).
 
 Ce fichier est le point d'entrée pour tout développement, humain ou IA.

@@ -8,7 +8,7 @@
 |---|---|
 | Serveurs | **Un seul aujourd'hui** : `luffy` (`ichigo` n'existe plus). Le dispositif doit fonctionner **pour plusieurs serveurs** : en ajouter un ne demande pas de code |
 | Budget | **Aucun** : pas de serveur de backup, pas d'abonnement de stockage |
-| Ce qui tourne | Docker ; PostgreSQL ; Apache (configuration) ; Bitwarden en Docker ; documentation MkDocs ; bientôt Templify |
+| Ce qui tourne | Docker ; PostgreSQL ; Apache (configuration) ; **Vaultwarden** en Docker (base SQLite) ; documentation MkDocs ; bientôt Templify |
 | Volume | ≈ 20 Go au total sur `luffy` (à mesurer avec `scripts/inventory.sh`) |
 | Restauration | **Automatique** : sur un serveur neuf, une commande remet les applications en marche, sans réinstaller les dépendances à la main. Donc on **garde** `.env`, `node_modules`, `vendor`, `.venv`… |
 
@@ -32,7 +32,7 @@ Règle : **tout ce qu'il faut pour que les applications redémarrent telles quel
 | Élément | Sauvegardé | Pourquoi |
 |---|---|---|
 | PostgreSQL | **Dump** (`pg_dumpall`, non compressé) avant chaque backup ; pas les fichiers bruts | Les fichiers copiés à chaud peuvent être incohérents ; le dump est réimporté par le script de restauration |
-| Bitwarden | Dossier de données complet + copie cohérente de sa base (méthode selon officiel ou Vaultwarden) | Coffre, clés du serveur, pièces jointes |
+| Vaultwarden | Dossier `data/` complet (`attachments/`, `sends/`, `rsa_key*`, `config.json`) + **copie cohérente de la base** `db.sqlite3` par `sqlite3 … ".backup …"` (ou `VACUUM INTO`) avant chaque backup, puis `PRAGMA integrity_check` sur la copie ; `icon_cache/` exclu (se reconstruit) | Coffre, clés de signature des sessions, pièces jointes, réglages de l'admin |
 | Apache | `/etc/apache2`, `/etc/letsencrypt`, les `DocumentRoot` | Sites et certificats repartent sans `certbot` |
 | Docker | Dossiers compose (`docker-compose.yml`, **`.env`**), volumes de données nommés ou montés | Les conteneurs se recréent à l'identique |
 | Projets (MkDocs, Templify…) | Dossier complet, **y compris `.env`, `data/`, `node_modules`, `vendor`, `.venv`** et fichiers générés | Pas de `npm install` / `composer install` à refaire ; fonctionne même si une dépendance a disparu d'un registre |
@@ -54,7 +54,7 @@ Pourquoi pas une image complète du disque (`/` entier) : elle impose un systèm
 1. installe restic et lit le dépôt (le mot de passe restic et la clé R2 sont saisis ou fournis dans un fichier) ;
 2. restaure les sources apt et réinstalle **les mêmes paquets** (`dpkg --set-selections` puis `apt-get dselect-upgrade`), dont Docker et Apache ;
 3. restaure les fichiers, sans écraser ce qui est propre à la nouvelle machine : `/etc/fstab`, configuration réseau, identifiants matériels (liste explicite dans le script) ;
-4. démarre les conteneurs de bases seuls, réimporte les dumps PostgreSQL, puis Bitwarden ;
+4. démarre les conteneurs de bases seuls, réimporte les dumps PostgreSQL, remet la copie de la base Vaultwarden ;
 5. `docker compose pull && docker compose up -d` pour chaque projet ; redémarre Apache ;
 6. **vérifie** que chaque site et service répond (HTTP, `pg_isready`, conteneurs « healthy »), puis envoie le compte rendu sur Discord. Une étape en échec arrête le script avec un message clair, jamais un faux succès.
 
@@ -78,7 +78,7 @@ Résultat : les ~250 lignes de bash actuelles sont remplacées par un profil d'u
 | Stockage | Gratuit | Remarque |
 |---|---|---|
 | **Cloudflare R2** (recommandé) | 10 Go/mois de stockage, sortie (téléchargement) gratuite, 1 M d'écritures et 10 M de lectures par mois ; offre permanente | Compatible S3, donc restic directement. L'activation demande d'enregistrer un moyen de paiement (à vérifier) ; au-delà de 10 Go, ≈ 0,015 $/Go/mois |
-| Backblaze B2 | 10 premiers Go (selon la plupart des sources, à confirmer sur la page officielle) | Compatible S3 et backend natif restic ; téléchargements gratuits jusqu'à 3× le volume stocké |
+| **Backblaze B2** (équivalent) | 10 premiers Go (selon la plupart des sources, à confirmer sur la page officielle) | Backend natif restic (guide officiel Backblaze). Clés limitables à **un bucket**, à un préfixe et à des droits précis (ex. sans `deleteFiles`) ; **Object Lock** (fichiers non effaçables pendant une durée choisie) contre un serveur piraté qui voudrait effacer ses sauvegardes ; téléchargements gratuits jusqu'à 3× le volume stocké ; au-delà des 10 Go, ≈ 7 $/To/mois |
 | Google Drive / OneDrive via rclone | 15 Go / 5 Go avec le compte perso | Fonctionne (`restic -r rclone:…`) mais plus lent et quotas d'API ; solution de secours |
 | Le PC | Disque existant | En **2ᵉ copie** seulement, voir ci-dessous |
 
@@ -90,7 +90,7 @@ Résultat : les ~250 lignes de bash actuelles sont remplacées par un profil d'u
 
 ## Sécurité
 
-- **Mot de passe restic** : sans lui, les sauvegardes sont illisibles. Le garder **hors de Bitwarden aussi** (copie papier ou second gestionnaire), sinon il est perdu en même temps que le serveur qui héberge Bitwarden.
+- **Mot de passe restic** : sans lui, les sauvegardes sont illisibles. Le garder **hors de Vaultwarden aussi** (copie papier ou second gestionnaire), sinon il est perdu en même temps que le serveur qui héberge Vaultwarden.
 - Une clé R2 par serveur, limitée à **son** bucket : un serveur compromis ne peut ni lire ni effacer les sauvegardes des autres ; fichier de configuration et secrets en `chmod 600`, root seulement.
 - Protection contre un serveur compromis qui effacerait ses sauvegardes : la copie sur le PC sert de copie hors ligne ; à étudier, les règles de verrouillage d'objets de R2.
 - Plus aucun accès SSH root depuis le PC ; le workflow de déploiement par `git pull` disparaît.
@@ -109,7 +109,7 @@ Le dispositif est le même pour chaque serveur. **Seule la liste de ce qu'il fau
 | Élément | Commun à tous | Propre à chaque serveur |
 |---|---|---|
 | Configuration resticprofile | `common.yaml` : exclusions, rétention, planification, appels Healthchecks et Discord | `servers/<nom>.yaml` : dossiers à sauvegarder, hérite du commun |
-| Dumps de bases | `dump-databases.sh` détecte seul les conteneurs PostgreSQL et Bitwarden, comme `inventory.sh` | rien |
+| Dumps de bases | `dump-databases.sh` détecte seul les conteneurs PostgreSQL et Vaultwarden, comme `inventory.sh` | rien |
 | Stockage | même compte R2 | **un bucket** (`backup-<nom>`), **une clé** limitée à ce bucket, **un dépôt restic et son mot de passe** |
 | Supervision | même webhook Discord | un contrôle Healthchecks |
 | Secrets | même format | un fichier `/etc/backup/secrets.env` (root, `chmod 600`) sur chaque serveur, jamais dans git |
@@ -133,7 +133,7 @@ resticprofile/
   servers/
     luffy.yaml           # propre à luffy : dossiers à sauvegarder, hérite de common.yaml (sans secret)
 scripts/
-  dump-databases.sh      # dumps PostgreSQL (docker exec … pg_dumpall), Bitwarden, liste des paquets
+  dump-databases.sh      # dumps PostgreSQL (docker exec … pg_dumpall), copie SQLite de Vaultwarden, liste des paquets
   install.sh <serveur>   # installe restic/resticprofile, la config du serveur, le timer (idempotent)
   restore.sh <serveur>   # restauration automatique sur un serveur neuf, avec vérifications
   inventory.sh           # inventaire de ce qu'il faut sauvegarder (existe déjà)
@@ -175,10 +175,9 @@ Le rapport ne contient aucun secret (pas de variables d'environnement, URL git m
 
 ## Questions encore ouvertes
 
-1. Bitwarden **officiel** (base MSSQL, sauvegarde intégrée dans `bwdata/mssql/backups`) ou **Vaultwarden** (SQLite) ? La méthode de dump en dépend.
-2. Où sont les données Docker : volumes nommés ou dossiers montés (et lesquels) ?
-3. Les sources MkDocs sont-elles toutes dans git ?
-4. Un compte Cloudflare (pour R2) est-il acceptable, sachant qu'un moyen de paiement est probablement demandé même pour l'offre gratuite ? Sinon : Backblaze B2.
-5. Le PC garde-t-il une 2ᵉ copie (recommandé, gratuit) ?
+1. Où sont les données Docker : volumes nommés ou dossiers montés (et lesquels) ?
+2. Les sources MkDocs sont-elles toutes dans git ?
+3. Stockage : Cloudflare R2 ou Backblaze B2 ? Même niveau de sécurité (chiffrement par restic avant l'envoi) ; B2 ajoute l'Object Lock et des clés aux droits plus fins, R2 des téléchargements illimités.
+4. Le PC garde-t-il une 2ᵉ copie (recommandé, gratuit) ?
 
-Sources : [restic](https://restic.net/), [resticprofile](https://creativeprojects.github.io/resticprofile/), [tarifs Cloudflare R2](https://developers.cloudflare.com/r2/pricing/), [calculateur R2](https://r2-calculator.cloudflare.com/), [tarifs Backblaze B2 (oct. 2026)](https://upstash.com/blog/backblaze-b2-pricing-explained-2026.md), [restic + R2](https://rohitkumarankam.pages.dev/blog/r2-restic-backups), [Healthchecks.io](https://healthchecks.io/), [borgmatic](https://torsion.org/borgmatic/).
+Sources : [restic](https://restic.net/), [resticprofile](https://creativeprojects.github.io/resticprofile/), [tarifs Cloudflare R2](https://developers.cloudflare.com/r2/pricing/), [calculateur R2](https://r2-calculator.cloudflare.com/), [tarifs Backblaze B2 (oct. 2026)](https://upstash.com/blog/backblaze-b2-pricing-explained-2026.md), [restic + R2](https://rohitkumarankam.pages.dev/blog/r2-restic-backups), [clés B2](https://www.backblaze.com/docs/cloud-storage-application-keys), [droits des clés B2](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities), [restic + B2](https://backblaze.com/docs/cloud-storage-integrate-restic-with-backblaze-b2), [sauvegarde Vaultwarden](https://github.com/dani-garcia/vaultwarden/wiki/Backing-up-your-vault), [Healthchecks.io](https://healthchecks.io/), [borgmatic](https://torsion.org/borgmatic/).
