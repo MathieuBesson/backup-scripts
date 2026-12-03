@@ -19,7 +19,7 @@
 | Besoin | Aujourd'hui | Cible |
 |---|---|---|
 | Ne pas dépendre du PC | Le PC doit être allumé à 1 h | Le serveur se sauvegarde **lui-même**, PC éteint |
-| Bande passante du PC | Tout le disque transite à chaque fois vers le PC | Le PC ne reçoit rien (ou seulement les nouveautés, s'il garde une copie) |
+| Bande passante du PC | Tout le disque transite à chaque fois vers le PC | Le PC ne reçoit rien : il sort du dispositif |
 | Place | ~1 archive complète par jour | Déduplication : un backup quotidien coûte la taille de ce qui a changé |
 | Sécurité | Archives en clair, root SSH du PC vers le serveur | Chiffrement sur le serveur ; le stockage ne voit que des données chiffrées ; plus d'accès root entrant |
 | Bases de données | Copie à chaud des fichiers PostgreSQL | Dump avant chaque backup |
@@ -102,19 +102,27 @@ Résultat : les ~250 lignes de bash actuelles sont remplacées par un profil d'u
 | Google Drive / OneDrive via rclone | 15 Go / 5 Go avec le compte perso | Fonctionne (`restic -r rclone:…`) mais plus lent et quotas d'API ; solution de secours |
 
 Écartés : Scaleway (plus de stockage gratuit permanent, seulement 750 Go pendant 90 jours), Wasabi (facture 1 To minimum), Hetzner Storage Box et rsync.net (payants, ≈ 3,20 € HT/mois pour 1 To chez Hetzner).
-| Le PC | Disque existant | En **2ᵉ copie** seulement, voir ci-dessous |
 
-### Règle 3-2-1 sans payer
+### Copies
+
+**Décision : pas de copie sur le PC.** Il y a donc deux copies, pas trois :
 
 1. **Les données** sur chaque serveur.
-2. **Copie hors site, toujours à jour** : un dépôt restic chiffré par serveur sur Backblaze B2, alimenté chaque nuit par le serveur.
-3. **Copie locale, quand le PC est allumé** (optionnelle) : le PC récupère seulement les nouveaux morceaux depuis B2 (`rclone sync` ou `restic copy`), par un timer qui rattrape le retard au démarrage. Quelques Mo par jour, plus de dépendance : si le PC reste éteint une semaine, rien n'est perdu.
+2. **Une copie hors site, toujours à jour** : un dépôt restic chiffré par serveur sur Backblaze B2, alimenté chaque nuit par le serveur.
+
+Risque accepté : la sauvegarde dépend d'un seul fournisseur et d'un seul compte. Il est réduit par :
+- la double authentification sur le compte Backblaze, avec ses codes de secours rangés hors ligne ;
+- la clé principale du compte jamais posée sur un serveur (chaque serveur n'a que sa clé limitée) ;
+- la conservation 30 jours des fichiers effacés (voir « Configuration de B2 »), contre un serveur piraté ;
+- le test de restauration trimestriel, qui prouve que le dépôt est lisible.
+
+Une copie ponctuelle (téléchargement manuel du dépôt avant une grosse opération, par exemple) reste possible sans rien installer.
 
 ## Sécurité
 
 - **Mot de passe restic** : sans lui, les sauvegardes sont illisibles. Le garder **hors de Vaultwarden aussi** (copie papier ou second gestionnaire), sinon il est perdu en même temps que le serveur qui héberge Vaultwarden.
 - Une clé B2 par serveur, limitée à **son** bucket : un serveur compromis ne peut ni lire ni effacer les sauvegardes des autres ; fichier de configuration et secrets en `chmod 600`, root seulement.
-- Protection contre un serveur compromis qui effacerait ses sauvegardes : voir « Configuration de B2 » (clé sans droit d'effacement définitif, fichiers effacés conservés 30 jours) ; la copie sur le PC sert en plus de copie hors ligne.
+- Protection contre un serveur compromis qui effacerait ses sauvegardes : voir « Configuration de B2 » (clé sans droit d'effacement définitif, fichiers effacés conservés 30 jours).
 - Plus aucun accès SSH root depuis le PC ; le workflow de déploiement par `git pull` disparaît.
 
 ## Supervision
@@ -175,7 +183,6 @@ scripts/
   install.sh <serveur>   # installe restic/resticprofile, la config du serveur, le timer (idempotent)
   restore.sh <serveur>   # restauration automatique sur un serveur neuf, avec vérifications
   inventory.sh           # mesure du volume et repérage des gros dossiers (existe déjà)
-  pc-sync.sh             # optionnel : copie des dépôts B2 de tous les serveurs sur le PC
 docs/
   exploitation.md        # installer, restaurer, changer de stockage, en cas de sinistre
 ```
@@ -213,8 +220,6 @@ Le rapport ne contient aucun secret (pas de variables d'environnement, URL git m
 
 ## Questions encore ouvertes
 
-1. Où sont les données Docker : volumes nommés ou dossiers montés (et lesquels) ?
-2. Les sources MkDocs sont-elles toutes dans git ?
-3. Le PC garde-t-il une 2ᵉ copie (recommandé, gratuit) ?
+Plus de question de conception ouverte : avec la sauvegarde de tout `/`, l'emplacement des données Docker et des sources MkDocs n'a plus besoin d'être connu à l'avance. Reste à mesurer `luffy` avec `inventory.sh` pour confirmer que tout tient dans les 10 Go gratuits.
 
 Sources : [restic](https://restic.net/), [resticprofile](https://creativeprojects.github.io/resticprofile/), [tarifs Cloudflare R2](https://developers.cloudflare.com/r2/pricing/), [calculateur R2](https://r2-calculator.cloudflare.com/), [tarifs Backblaze B2 (oct. 2026)](https://upstash.com/blog/backblaze-b2-pricing-explained-2026.md), [restic + R2](https://rohitkumarankam.pages.dev/blog/r2-restic-backups), [clés B2](https://www.backblaze.com/docs/cloud-storage-application-keys), [droits des clés B2](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities), [restic + B2](https://backblaze.com/docs/cloud-storage-integrate-restic-with-backblaze-b2), [sauvegarde Vaultwarden](https://github.com/dani-garcia/vaultwarden/wiki/Backing-up-your-vault),  [BorgBase](https://www.borgbase.com/), [tarifs BorgBase](https://docs.borgbase.com/pricing), [stockage Scaleway](https://www.scaleway.com/en/docs/object-storage/faq/), [R2 et carte bancaire](https://community.cloudflare.com/t/why-using-r2-free-tier-involves-giving-card-info/945179), [inscription B2](https://www.backblaze.com/sign-up/cloud-storage-v2), [cycle de vie B2](https://www.backblaze.com/blog/backblaze-b2-lifecycle-rules/), [restic et fichiers masqués B2](https://forum.restic.net/t/pruning-an-s3-b2-repo-does-not-delete-any-files/6213), [Healthchecks.io](https://healthchecks.io/), [borgmatic](https://torsion.org/borgmatic/).

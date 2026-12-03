@@ -10,7 +10,7 @@ Lire d'abord `docs/technique/nouvelle-solution.md` (cible et décisions) et `doc
 ## Principes non négociables
 
 1. **Une sauvegarde non restaurée n'existe pas.** Toute nouvelle configuration se termine par un test de restauration réel (fichier + dump de base) dans un dossier temporaire ou une VM.
-2. **3-2-1** : 3 copies, 2 supports, 1 hors site. Le stockage principal est hors de chez soi.
+2. **Hors site** : la copie de sauvegarde est chez un fournisseur distant (Backblaze B2). Décision du projet : pas de 3ᵉ copie sur le PC ; la protection repose sur la double authentification du compte, des clés limitées par serveur et la conservation 30 jours des fichiers effacés.
 3. **Push depuis le serveur**, chiffré côté serveur. Le stockage ne détient jamais la clé.
 4. **Les bases se sauvegardent par dump** (hooks borgmatic `postgresql_databases`, `mariadb_databases`, `mysql_databases`, `sqlite_databases`, `mongodb_databases`), jamais par copie de leurs fichiers à chaud.
 5. **Supervision externe** (Healthchecks ou équivalent) : l'absence de signal doit déclencher une alerte, pas seulement l'échec.
