@@ -168,7 +168,7 @@ Points à tester avant la mise en service : qu'un `restic prune` fonctionne avec
 resticprofile/
   common.yaml            # commun à tous les serveurs : exclusions, rétention, hooks, planification, supervision
   servers/
-    luffy.yaml           # propre à luffy : dossiers à sauvegarder, hérite de common.yaml (sans secret)
+    luffy.yaml           # propre à luffy : particularités (autres disques, exclusions en plus), hérite de common.yaml (sans secret)
 scripts/
   dump-databases.sh      # dumps PostgreSQL (docker exec … pg_dumpall), copie SQLite de Vaultwarden
   snapshot-state.sh      # photo de l'état du serveur (paquets, services, ports, conteneurs, sites), avant chaque backup
